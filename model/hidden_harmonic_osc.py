@@ -70,11 +70,11 @@ class HiddenHarmonicOsc(eqx.Module):
         R = jax.grad(action)(q)
         del_loss = jnp.mean(R[1:-1]**2)
 
-        num_fsteps = min(q_data.shape[0] // 2, 50)
-        q0 = self.build_state(q_data[-num_fsteps-2], self.x[-num_fsteps-2])
-        q1 = self.build_state(q_data[-num_fsteps-1], self.x[-num_fsteps-1])
-        h = t_data[-num_fsteps-1] - t_data[-num_fsteps-2]
-        q_end_pred = self.forward(q0, q1, h, num_fsteps)
-        forward_loss = jnp.mean((q_end_pred[:,:-self.x.shape[1]] - q_data[-num_fsteps:])**2)
+        # num_fsteps = min(q_data.shape[0] // 2, 50)
+        # q0 = self.build_state(q_data[-num_fsteps-2], self.x[-num_fsteps-2])
+        # q1 = self.build_state(q_data[-num_fsteps-1], self.x[-num_fsteps-1])
+        # h = t_data[-num_fsteps-1] - t_data[-num_fsteps-2]
+        # q_end_pred = self.forward(q0, q1, h, num_fsteps)
+        # forward_loss = jnp.mean((q_end_pred[:,:-self.x.shape[1]] - q_data[-num_fsteps:])**2)
 
-        return del_loss, forward_loss
+        return del_loss, None # forward_loss

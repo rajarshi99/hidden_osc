@@ -62,10 +62,12 @@ def get_data():
         train_data[k] = v[:n_train]
         test_data[k] = v[n_train:]
 
-    return train_data, test_data
+    full_data = np.load("data/harmonic_osc_coupled_sys_params.npz")
+
+    return train_data, test_data, full_data
 
 def train_test_generic_mlp():
-    train_data, test_data = get_data()
+    train_data, test_data, _ = get_data()
     num_dims = train_data["q"].shape[1]
 
     key = jax.random.PRNGKey(42)
@@ -84,7 +86,7 @@ def train_test_generic_mlp():
     test(model, test_data)
 
 def main():
-    train_data, test_data = get_data()
+    train_data, test_data, full_data = get_data()
     num_tsteps, num_dims = train_data["q"].shape
 
     # Assume chain and one extra unknown osc connected to known
@@ -105,7 +107,24 @@ def main():
 
     def loss_fn(model):
         del_loss, forward_loss = model.loss(train_data["t"], train_data["q"])
-        return del_loss + 1*forward_loss, (del_loss, forward_loss)
+        return del_loss, (del_loss, forward_loss)
+
+    K_og = np.diag(1/full_data["M"]) @ full_data["K"]
+    K = jnp.array(K_og[1:,1:])
+    k = jnp.array(K_og[1:,:1])
+    def eloss_fn(model):
+        k_diag, k_edge = model.get_osc_params()
+        K_model = np.diag(k_diag)
+        K_model[edges[:,0], edges[:,1]] = k_edge
+        K_model[edges[:,1], edges[:,0]] = k_edge
+        K2 = K_model[:-1,:-1]
+        k2 = K_model[:-1,-1:]
+        q = train_data["q"][:num_tsteps,:]
+        model_x = model.x[:num_tsteps,:]
+        hidden = full_data["out_expm"][:num_tsteps,:1]
+        f_true = K@q.T + k@hidden.T
+        f_model = K2@q.T + k2@model_x.T
+        return jnp.mean((f_true - f_model)**2) / jnp.mean(f_true**2)
 
     schedule = optax.exponential_decay(
                 init_value=1e-2,
@@ -122,6 +141,7 @@ def main():
     x_norm_list = []
     loss_list = []
     loss_aux_list = []
+    eloss_list = []
     val_list = []
     for step in range(num_iters):
         model, opt_state, loss, aux = make_step(model, opt_state, optimizer, loss_fn)
@@ -130,6 +150,7 @@ def main():
 
             loss_list.append(loss)
             loss_aux_list.append(aux)
+            eloss_list.append(eloss_fn(model))
 
             q_pred = model.forward(
                     q0=model.build_state(train_data["q"][-2], model.x[-2]),
@@ -157,6 +178,15 @@ def main():
     for i in range(len(loss_aux_list[0])):
         plt.plot([tup[i] for tup in loss_aux_list], label=f"Term {i}")
     plt.plot(loss_list, label="Total")
+    plt.ylabel("Loss")
+    plt.yscale("log")
+    plt.xlabel("Train Step")
+    plt.legend()
+    plt.savefig("loss_full.png")
+    plt.close()
+
+    plt.plot(loss_list, label="Train")
+    plt.plot(eloss_list, label="Relative Force")
     plt.ylabel("Loss")
     plt.yscale("log")
     plt.xlabel("Train Step")
