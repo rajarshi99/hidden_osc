@@ -77,15 +77,17 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
     plt.ylabel("Loss")
     plt.yscale("log")
     plt.xlabel("Train Step")
+    plt.grid()
     plt.legend()
     plt.savefig(out_dir / "loss_breakdown.png")
     plt.close()
 
     plt.plot(step_list, loss_list, label="Train")
-    plt.plot(eloss_list, label="Relative Force")
+    plt.plot(step_list, eloss_list, label="Relative Acc")
     plt.ylabel("Loss")
     plt.yscale("log")
     plt.xlabel("Train Step")
+    plt.grid()
     plt.legend()
     plt.savefig(out_dir / "loss.png")
     plt.close()
@@ -106,6 +108,9 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
 
     np.savez(
             out_dir / "res.npz",
+            diag_params=np.asarray(model.get_osc_params()[0]),
+            edge_params=np.asarray(model.get_osc_params()[1]),
+            edges=np.asarray(edges),
             test_t=np.asarray(test_t),
             test_t_err=np.asarray(err_wrt_time),
             train_steps=np.asarray(step_list),
@@ -121,7 +126,8 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
     return {
             "test_time": test_t,
             "test_time_err": err_wrt_time,
-            "exec_time_per_iter": float(np.array(iter_t_list).mean())
+            "exec_time_per_iter": float(np.array(iter_t_list).mean()),
+            "phy_params": model.get_osc_params()
             }
 
 if __name__ == "__main__":
@@ -214,4 +220,14 @@ if __name__ == "__main__":
     plt.legend()
     plt.savefig("test.png")
     plt.close()
+
+    del_phy_params = del_res["phy_params"]
+    pinns_phy_params = pinns_res["phy_params"]
+    with open("phy_params.txt", "w") as f:
+        print("param del pinns")
+        for i in range(num_dims+1):
+            print(f"diag_{i} {float(del_phy_params[0][i])} {float(pinns_phy_params[0][i])}", file=f)
+        for i, e in enumerate(edges):
+            print(f"edge_{e[0]}_{e[1]} {float(del_phy_params[1][i])} {float(pinns_phy_params[1][i])}", file=f)
+
 
