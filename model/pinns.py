@@ -1,3 +1,4 @@
+import jax
 import jax.numpy as jnp
 import equinox as eqx
 
@@ -10,4 +11,6 @@ class PINN(eqx.Module):
         return self.mlp(jnp.atleast_1d(t))
 
     def get_osc_params(self):
-        return self.diag_params, self.edge_params
+        diag = jax.nn.softplus(self.diag_params)
+        # edge = jax.nn.softplus(self.edge_params)
+        return diag, self.edge_params
