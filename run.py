@@ -164,6 +164,12 @@ if __name__ == "__main__":
         return model.x
     del_res = main(cfg["del"], del_model, del_loss_fn, edges, K_og, del_x_fn, del_rollout_fn)
 
+    if cfg["pinns"]["activation"] == "sin":
+        activation = jnp.sin
+        print("Activation is sin")
+    else:
+        activation = jax.nn.tanh
+        print("Activation is tanh")
     key = jax.random.PRNGKey(cfg["seed"])
     pinns_model = PINN(
         eqx.nn.MLP(
@@ -171,7 +177,7 @@ if __name__ == "__main__":
             out_size=num_dims+1,
             width_size=64,
             depth=3,
-            activation=jax.nn.tanh,
+            activation=activation,
             key=key
         ),
         diag_params=jnp.ones(num_dims+1),         # Only one hidden osc
@@ -195,7 +201,7 @@ if __name__ == "__main__":
         force = force.at[:, edges[:,1]].add(q_full[:, edges[:,0]] * k_edge)
         residual = d2q_full + force
         phy_loss = jnp.mean(residual**2)
-        return data_loss + phy_loss, (data_loss, phy_loss)
+        return data_loss + cfg["pinns"].get("lambda", 1e-3)*phy_loss, (data_loss, phy_loss)
     def pinns_rollout_fn(model):
         return jax.vmap(model)(
                 test_data["t"][:cfg["pinns"]["test_steps"]]
@@ -224,7 +230,7 @@ if __name__ == "__main__":
     del_phy_params = del_res["phy_params"]
     pinns_phy_params = pinns_res["phy_params"]
     with open("phy_params.txt", "w") as f:
-        print("param del pinns")
+        print("param del pinns og", file=f)
         for i in range(num_dims+1):
             print(f"diag_{i} {float(del_phy_params[0][i])} {float(pinns_phy_params[0][i])}", file=f)
         for i, e in enumerate(edges):

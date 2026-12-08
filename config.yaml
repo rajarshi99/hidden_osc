@@ -1,0 +1,22 @@
+seed: 69
+
+del:
+  iters: 1000000
+  log_every: 1000
+  init_lr: 0.01
+  decay_rate: 0.9
+  transition_steps: 50000
+  test_steps: 100
+  out_dir: output/del
+
+pinns:
+  iters: 1000000
+  log_every: 1000
+  init_lr: 0.0005
+  decay_rate: 0.9
+  transition_steps: 50000
+  test_steps: 100
+  lambda: 0.005
+  activation: sin
+  out_dir: output/pinns
+
