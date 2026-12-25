@@ -20,3 +20,15 @@ pinns:
   activation: sin
   out_dir: output/pinns
 
+acoustic_gnn:
+  iters: 50000
+  log_every: 100
+  init_lr: 0.0001
+  decay_rate: 0.98
+  transition_steps: 50000
+  test_steps: 100
+  lambda_init: 0.001
+  lambda_fin: 0.01
+  out_dir: output/acoustic_gnn
+
+
