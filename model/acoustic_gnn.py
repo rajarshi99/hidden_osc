@@ -99,7 +99,7 @@ class GNNLayer(eqx.Module):
 
         dh = jax.vmap(self.update_mlp)(update_input)
 
-        return h + dh
+        return h + dh, e + aggregated
 
 
 class AcousticGNN(eqx.Module):
@@ -151,7 +151,7 @@ class AcousticGNN(eqx.Module):
         e = jax.vmap(self.edge_encoder)(edge_features)
 
         for layer in self.gnn_layers:
-            h = layer(h, e, edge_index)
+            h, e = layer(h, e, edge_index)
 
         output = jax.vmap(self.node_decoder)(h)
         return jax.nn.softmax(output[:,0] / 5.0)

@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import equinox as eqx
 import optax
 
-from model.hidden_harmonic_osc import HiddenHarmonicOsc
+from model.hidden_harmonic_osc import HiddenHarmonicOsc, DirectOscParams
 from model.pinns import PINN
 from utils import get_data, make_step
 
@@ -15,23 +15,22 @@ import time
 from pathlib import Path
 from datetime import datetime
 
-def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
+def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn, get_osc_params_fn):
     out_dir = Path(cfg["out_dir"] + datetime.now().strftime("%m%d_%H%M%S"))
     out_dir.mkdir(parents=True, exist_ok=True)
 
     num_test_steps = min(test_data["q"].shape[0], cfg["test_steps"])
-
     K = jnp.array(K_og[1:,1:])
     k = jnp.array(K_og[1:,:1])
     def eloss_fn(model):
-        k_diag, k_edge = model.get_osc_params()
+        k_diag, k_edge = get_osc_params_fn(model)
         K_model = np.diag(k_diag)
         K_model[edges[:,0], edges[:,1]] = k_edge
         K_model[edges[:,1], edges[:,0]] = k_edge
         K2 = K_model[:-1,:-1]
         k2 = K_model[:-1,-1:]
         q = train_data["q"][:num_tsteps,:]
-        model_x = x_fn(model)[:num_tsteps,:]
+        model_x = x_fn(model)
         hidden = full_data["out_expm"][:num_tsteps,:1]
         f_true = K@q.T + k@hidden.T
         f_model = K2@q.T + k2@model_x.T
@@ -43,9 +42,8 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
                 decay_rate=cfg["decay_rate"]
                 )
     optimizer = optax.adam(schedule)
-    opt_state = optimizer.init(
-            eqx.filter(model, eqx.is_array)
-            )
+    params = eqx.filter(model, eqx.is_inexact_array)
+    opt_state = optimizer.init(params)
 
     step_list = []
     loss_list = []
@@ -108,8 +106,8 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
 
     np.savez(
             out_dir / "res.npz",
-            diag_params=np.asarray(model.get_osc_params()[0]),
-            edge_params=np.asarray(model.get_osc_params()[1]),
+            diag_params=np.asarray(get_osc_params_fn(model)[0]),
+            edge_params=np.asarray(get_osc_params_fn(model)[1]),
             edges=np.asarray(edges),
             test_t=np.asarray(test_t),
             test_t_err=np.asarray(err_wrt_time),
@@ -127,7 +125,7 @@ def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn):
             "test_time": test_t,
             "test_time_err": err_wrt_time,
             "exec_time_per_iter": float(np.array(iter_t_list).mean()),
-            "phy_params": model.get_osc_params()
+            "phy_params": get_osc_params_fn(model)
             }
 
 if __name__ == "__main__":
@@ -144,15 +142,22 @@ if __name__ == "__main__":
 
     # DEL specific setup and run
     key = jax.random.PRNGKey(cfg["seed"])
+    direct_osc_params = DirectOscParams(
+            num_dims+1,
+            len(edges)
+            )
     del_model = HiddenHarmonicOsc(
-            x=jax.random.normal(key, (num_tsteps,1)), # Only one hidden osc
-            diag_params=jnp.ones(num_dims+1),         # Only one hidden osc
-            edge_params=jnp.ones(len(edges)),
-            edges=edges
+            osc_params=direct_osc_params,
+            num_timesteps=num_tsteps,
+            num_hidden_nodes=1,
+            edges=edges,
+            key=key
             )
     def del_loss_fn(model):
         del_loss, forward_loss = model.loss(train_data["t"], train_data["q"])
         return del_loss, (del_loss, forward_loss)
+    def del_x_fn(model):
+        return model.x
     def del_rollout_fn(model):
         return model.forward(
                 q0=model.build_state(train_data["q"][-2], model.x[-2]),
@@ -160,9 +165,21 @@ if __name__ == "__main__":
                 h=train_data["t"][-1] - train_data["t"][-2],
                 num_steps=cfg["del"]["test_steps"]
                 )
-    def del_x_fn(model):
-        return model.x
-    del_res = main(cfg["del"], del_model, del_loss_fn, edges, K_og, del_x_fn, del_rollout_fn)
+    def del_osc_params_fn(model):
+        q_data = train_data["q"][:num_tsteps,:]
+        q = model.build_state(q_data, model.x)
+        return model.get_osc_params(q)
+    # def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn, get_osc_params_fn):
+    del_res = main(
+            cfg["del"],
+            del_model,
+            del_loss_fn,
+            edges,
+            K_og,
+            del_x_fn,
+            del_rollout_fn,
+            del_osc_params_fn
+            )
 
     if cfg["pinns"]["activation"] == "sin":
         activation = jnp.sin
@@ -202,15 +219,27 @@ if __name__ == "__main__":
         residual = d2q_full + force
         phy_loss = jnp.mean(residual**2)
         return data_loss + cfg["pinns"].get("lambda", 1e-3)*phy_loss, (data_loss, phy_loss)
-    def pinns_rollout_fn(model):
-        return jax.vmap(model)(
-                test_data["t"][:cfg["pinns"]["test_steps"]]
-                )
     def pinns_x_fn(model):
         return jax.vmap(model)(
                 train_data["t"]
                 )[:,-1:]
-    pinns_res = main(cfg["pinns"], pinns_model, pinns_loss_fn, edges, K_og, pinns_x_fn, pinns_rollout_fn)
+    def pinns_rollout_fn(model):
+        return jax.vmap(model)(
+                test_data["t"][:cfg["pinns"]["test_steps"]]
+                )
+    def pinns_osc_params_fn(model):
+        return model.get_osc_params()
+    # def main(cfg, model, loss_fn, edges, K_og, x_fn, rollout_fn, get_osc_params_fn):
+    pinns_res = main(
+            cfg["pinns"],
+            pinns_model,
+            pinns_loss_fn,
+            edges,
+            K_og,
+            pinns_x_fn,
+            pinns_rollout_fn,
+            pinns_osc_params_fn
+            )
 
     del_res_time = del_res["exec_time_per_iter"]
     print(f"DEL loss exec time per iter {del_res_time:.2e}")

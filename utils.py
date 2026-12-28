@@ -18,7 +18,8 @@ def get_data():
 @eqx.filter_jit
 def make_step(model, opt_state, optimizer, loss_fn):
     (loss, aux), grads = eqx.filter_value_and_grad(loss_fn, has_aux=True)(model)
-    updates, opt_state = optimizer.update(grads, opt_state, model)
+    params = eqx.filter(model, eqx.is_inexact_array)
+    updates, opt_state = optimizer.update(grads, opt_state, params)
     model = eqx.apply_updates(model, updates)
     return model, opt_state, loss, aux
 

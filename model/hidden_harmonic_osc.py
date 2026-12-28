@@ -2,23 +2,90 @@ import jax
 import jax.numpy as jnp
 import equinox as eqx
 
+from model.acoustic_gnn import NodeEncoder, EdgeEncoder, GNNLayer
+
+class DirectOscParams(eqx.Module):
+    diag_params: jax.Array
+    edge_params: jax.Array
+
+    def __init__(self, num_nodes, num_edges):
+        self.diag_params = jnp.ones(num_nodes)
+        self.edge_params = jnp.ones(num_edges)
+
+    def __call__(self, q, edges):
+        return jax.nn.softplus(self.diag_params), self.edge_params
+
+class GraphPredOscParams(eqx.Module):
+    node_encoder: NodeEncoder
+    edge_encoder: EdgeEncoder
+    gnn_layers: tuple
+    node_decoder: eqx.nn.MLP
+    edge_decoder: eqx.nn.MLP
+
+    def __init__(self, hidden_dim, num_layers, key):
+        keys = jax.random.split(key, num_layers + 4)
+
+        self.node_encoder = NodeEncoder(hidden_dim, keys[0])
+        self.edge_encoder = EdgeEncoder(hidden_dim, hidden_dim, keys[1])
+
+        self.gnn_layers = tuple(
+            GNNLayer(hidden_dim, keys[i + 2])
+            for i in range(num_layers)
+        )
+
+        self.node_decoder = eqx.nn.MLP(
+            in_size=hidden_dim,
+            out_size=1,
+            width_size=hidden_dim,
+            depth=2,
+            activation=jax.nn.tanh,
+            key=keys[-2],
+        )
+        self.edge_decoder = eqx.nn.MLP(
+            in_size=hidden_dim,
+            out_size=1,
+            width_size=hidden_dim,
+            depth=2,
+            activation=jax.nn.tanh,
+            key=keys[-1],
+        )
+
+    def __call__(self, node_in, edge_in, edges):
+        h = jax.vmap(self.node_encoder)(node_in)
+        e = jax.vmap(self.edge_encoder)(edge_in)
+
+        for layer in self.gnn_layers:
+            h, e = layer(h, e, edges)
+
+        node_output = jax.vmap(self.node_decoder)(h)
+        edge_output = jax.vmap(self.edge_decoder)(e)
+        return jax.nn.softplus(node_output), edge_output
+
 class HiddenHarmonicOsc(eqx.Module):
     # trainable
     x: jax.Array   # (T, num_hidden_nodes)
-
-    diag_params: jax.Array  # (num_nodes,)
-    edge_params: jax.Array  # (num_edges,)
+    osc_params: eqx.Module
 
     # static
-    edges: jax.Array = eqx.field(static=True)
+    edges: jax.Array # int idx: src, dst
 
-    def get_osc_params(self):
-        diag = jax.nn.softplus(self.diag_params)
-        # edge = jax.nn.softplus(self.edge_params)
-        return diag, self.edge_params
+    def __init__(
+            self,
+            osc_params: eqx.Module,
+            edges: jax.Array,
+            num_timesteps: int,
+            num_hidden_nodes: int,
+            key: jax.Array,
+            ):
+        self.osc_params = osc_params
+        self.edges = edges
+        self.x = jax.random.normal(key, (num_timesteps, num_hidden_nodes)) # Only one hidden osc
+
+    def get_osc_params(self, q):
+        return self.osc_params(q, self.edges)
 
     def potential(self, q):
-        k_diag, k_edge = self.get_osc_params()
+        k_diag, k_edge = self.get_osc_params(q)
 
         V = 0.5 *  jnp.sum(k_diag * q**2, axis=-1)
 

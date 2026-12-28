@@ -20,6 +20,15 @@ pinns:
   activation: sin
   out_dir: output/pinns
 
+cnn_gnn_del:
+  iters: 1000000
+  log_every: 1000
+  init_lr: 0.0005
+  decay_rate: 0.9
+  transition_steps: 50000
+  test_steps: 100
+  out_dir: output/del
+
 acoustic_gnn:
   iters: 50000
   log_every: 100
