@@ -197,7 +197,7 @@ if __name__ == "__main__":
                 q1=model.build_state(train_data["q"][-1], model.x[-1]),
                 h=train_data["t"][-1] - train_data["t"][-2],
                 num_steps=cfg["del"]["test_steps"],
-                del_osc_params_fn(model)
+                osc_params=del_osc_params_fn(model)
                 )
     cnn_gnn_del_res = main(
             cfg["cnn_gnn_del"],
