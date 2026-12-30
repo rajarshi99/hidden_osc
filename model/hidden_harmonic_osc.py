@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import equinox as eqx
 
-from model.acoustic_gnn import NodeEncoder, EdgeEncoder, GNNLayer
+from model.acoustic_gnn import NodeEncoder, GNNLayer
 
 class DirectOscParams(eqx.Module):
     diag_params: jax.Array
@@ -17,19 +17,17 @@ class DirectOscParams(eqx.Module):
 
 class GraphPredOscParams(eqx.Module):
     node_encoder: NodeEncoder
-    edge_encoder: EdgeEncoder
     gnn_layers: tuple
     node_decoder: eqx.nn.MLP
     edge_decoder: eqx.nn.MLP
 
     def __init__(self, hidden_dim, num_layers, key):
-        keys = jax.random.split(key, num_layers + 4)
+        keys = jax.random.split(key, num_layers + 3)
 
         self.node_encoder = NodeEncoder(hidden_dim, keys[0])
-        self.edge_encoder = EdgeEncoder(hidden_dim, hidden_dim, keys[1])
 
         self.gnn_layers = tuple(
-            GNNLayer(hidden_dim, keys[i + 2])
+            GNNLayer(hidden_dim, keys[i + 1])
             for i in range(num_layers)
         )
 
@@ -50,16 +48,16 @@ class GraphPredOscParams(eqx.Module):
             key=keys[-1],
         )
 
-    def __call__(self, node_in, edge_in, edges):
-        h = jax.vmap(self.node_encoder)(node_in)
-        e = jax.vmap(self.edge_encoder)(edge_in)
+    def __call__(self, q, edges):
+        h = jax.vmap(self.node_encoder)(q.T)
+        e = 0.5 * (h[edges[:,0]] + h[edges[:,1]])
 
         for layer in self.gnn_layers:
             h, e = layer(h, e, edges)
 
         node_output = jax.vmap(self.node_decoder)(h)
         edge_output = jax.vmap(self.edge_decoder)(e)
-        return jax.nn.softplus(node_output), edge_output
+        return jax.nn.softplus(node_output.reshape(-1)), edge_output.reshape(-1)
 
 class HiddenHarmonicOsc(eqx.Module):
     # trainable
@@ -84,8 +82,8 @@ class HiddenHarmonicOsc(eqx.Module):
     def get_osc_params(self, q):
         return self.osc_params(q, self.edges)
 
-    def potential(self, q):
-        k_diag, k_edge = self.get_osc_params(q)
+    def potential(self, q, osc_params):
+        k_diag, k_edge = osc_params
 
         V = 0.5 *  jnp.sum(k_diag * q**2, axis=-1)
 
@@ -95,14 +93,19 @@ class HiddenHarmonicOsc(eqx.Module):
 
         return V
 
-    def disc_langrangian(self, q0, q1, h):
+    def disc_langrangian(self, q0, q1, h, osc_params):
         qdot = (q1 - q0) / h[:, None]
         qmid = 0.5 * (q0 +q1)
         kinetic = 0.5*jnp.sum(qdot**2, axis=-1)
-        return h * (kinetic - self.potential(qmid))
+        return h * (kinetic - self.potential(qmid, osc_params))
 
-    def forward(self, q0, q1, h, num_steps):
-        force_fn = jax.grad(self.potential)
+    def forward(self, q0, q1, h, num_steps, osc_params=None):
+        if osc_params is None:
+            osc_params = self.get_osc_params(jnp.stack([q0, q1], axis=0))
+
+        def pot_fn(q):
+            return self.potential(q, osc_params)
+        force_fn = jax.grad(pot_fn)
 
         def scan_fn(carry, _):
             q_prev, q_curr = carry
@@ -131,7 +134,8 @@ class HiddenHarmonicOsc(eqx.Module):
                     self.disc_langrangian(
                         q[:-1],
                         q[1:],
-                        t_data[1:] - t_data[:-1]
+                        t_data[1:] - t_data[:-1],
+                        self.get_osc_params(q)
                         )
                     )
         R = jax.grad(action)(q)

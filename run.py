@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import equinox as eqx
 import optax
 
-from model.hidden_harmonic_osc import HiddenHarmonicOsc, DirectOscParams
+from model.hidden_harmonic_osc import HiddenHarmonicOsc, DirectOscParams, GraphPredOscParams
 from model.pinns import PINN
 from utils import get_data, make_step
 
@@ -181,6 +181,35 @@ if __name__ == "__main__":
             del_osc_params_fn
             )
 
+    key = jax.random.PRNGKey(cfg["seed"])
+    key1, key2 = jax.random.split(key, 2)
+    graph_pred_osc_params = GraphPredOscParams(64, 2, key1)
+    cnn_gnn_del_model = HiddenHarmonicOsc(
+            osc_params=graph_pred_osc_params,
+            num_timesteps=num_tsteps,
+            num_hidden_nodes=1,
+            edges=edges,
+            key=key2
+            )
+    def cnn_gnn_del_rollout_fn(model):
+        return model.forward(
+                q0=model.build_state(train_data["q"][-2], model.x[-2]),
+                q1=model.build_state(train_data["q"][-1], model.x[-1]),
+                h=train_data["t"][-1] - train_data["t"][-2],
+                num_steps=cfg["del"]["test_steps"],
+                del_osc_params_fn(model)
+                )
+    cnn_gnn_del_res = main(
+            cfg["cnn_gnn_del"],
+            cnn_gnn_del_model,
+            del_loss_fn,
+            edges,
+            K_og,
+            del_x_fn,
+            cnn_gnn_del_rollout_fn,
+            del_osc_params_fn
+            )
+
     if cfg["pinns"]["activation"] == "sin":
         activation = jnp.sin
         print("Activation is sin")
@@ -243,11 +272,14 @@ if __name__ == "__main__":
 
     del_res_time = del_res["exec_time_per_iter"]
     print(f"DEL loss exec time per iter {del_res_time:.2e}")
+    cnn_gnn_del_res_time = cnn_gnn_del_res["exec_time_per_iter"]
+    print(f"CNN-GNN DEL loss exec time per iter {cnn_gnn_del_res_time:.2e}")
     pinns_res_time = pinns_res["exec_time_per_iter"]
     print(f"PINNs exec time per iter {pinns_res_time:.2e}")
 
     plt.plot(pinns_res["test_time"], pinns_res["test_time_err"], label="PINNs")
     plt.plot(del_res["test_time"], del_res["test_time_err"], label="DEL")
+    plt.plot(cnn_gnn_del_res["test_time"], cnn_gnn_del_res["test_time_err"], label="CNN-GNN DEL")
     plt.ylabel("Error Norm")
     plt.yscale("log")
     plt.xlabel("Test Time")
@@ -257,12 +289,13 @@ if __name__ == "__main__":
     plt.close()
 
     del_phy_params = del_res["phy_params"]
+    cnn_gnn_del_phy_params = cnn_gnn_del_res["phy_params"]
     pinns_phy_params = pinns_res["phy_params"]
     with open("phy_params.txt", "w") as f:
-        print("param del pinns og", file=f)
+        print("param del cnn_gnn_del pinns", file=f)
         for i in range(num_dims+1):
-            print(f"diag_{i} {float(del_phy_params[0][i])} {float(pinns_phy_params[0][i])}", file=f)
+            print(f"diag_{i} {float(del_phy_params[0][i])} {float(cnn_gnn_del_phy_params[0][i])} {float(pinns_phy_params[0][i])}", file=f)
         for i, e in enumerate(edges):
-            print(f"edge_{e[0]}_{e[1]} {float(del_phy_params[1][i])} {float(pinns_phy_params[1][i])}", file=f)
+            print(f"edge_{e[0]}_{e[1]} {float(del_phy_params[1][i])} {float(cnn_gnn_del_phy_params[1][i])} {float(pinns_phy_params[1][i])}", file=f)
 
 

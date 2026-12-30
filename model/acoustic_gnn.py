@@ -99,7 +99,7 @@ class GNNLayer(eqx.Module):
 
         dh = jax.vmap(self.update_mlp)(update_input)
 
-        return h + dh, e + aggregated
+        return h + dh, e + messages
 
 
 class AcousticGNN(eqx.Module):
